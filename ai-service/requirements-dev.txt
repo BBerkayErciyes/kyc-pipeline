@@ -1,0 +1,8 @@
+# Everything the tests need. EasyOCR is left out because it pulls in PyTorch.
+pika==1.4.4
+numpy>=2.0
+pillow>=10.0
+python-dotenv>=1.0.1
+jsonschema[format]>=4.23
+pytest>=8.0
+testcontainers>=4.8

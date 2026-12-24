@@ -1,105 +1,54 @@
-import pika
-import json
+"""Entry point of the OCR worker."""
+import logging
 import time
-import easyocr
-import numpy as np
-from PIL import Image
-import re
-import os
-import sys
+
+import pika
 from dotenv import load_dotenv
+from pika.exceptions import AMQPError
 
-load_dotenv()
+from worker import topology
+from worker.config import Config
+from worker.handler import OcrRequestHandler
+from worker.ocr import easyocr_reader
 
-AMQP_URL = os.getenv('RABBITMQ_URL')
+RECONNECT_DELAY_S = 5
+# OCR blocks the connection's thread, so heartbeats must allow for a slow image.
+HEARTBEAT_S = 600
 
-if not AMQP_URL:
-    sys.exit("FATAL: RABBITMQ_URL is not set. Define it in the environment or in ai-service/.env (see .env.example).")
+log = logging.getLogger("worker")
 
-print("Loading AI Model (EasyOCR)... Please wait.")
-reader = easyocr.Reader(['tr', 'en'], gpu=False)
-print("Model is ready!")
 
-def process_document(ch, method, properties, body):
-    print(f"\n[{time.strftime('%X')}] [x] Received new task from queue!")
-    
+def consume(config: Config, handler: OcrRequestHandler) -> None:
+    """Consume until the connection is lost."""
+    params = pika.URLParameters(config.rabbitmq_url)
+    params.heartbeat = HEARTBEAT_S
+    with pika.BlockingConnection(params) as connection:
+        channel = connection.channel()
+        channel.confirm_delivery()
+        topology.declare(channel, config.retry_delays_ms)
+        channel.basic_qos(prefetch_count=1)
+        channel.basic_consume(topology.REQUEST_QUEUE, handler)
+        log.info("Waiting for OCR requests")
+        channel.start_consuming()
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger("pika").setLevel(logging.WARNING)
+    load_dotenv()
+    config = Config.from_env()
+    log.info("Loading OCR model")
+    handler = OcrRequestHandler(config, easyocr_reader())
+    while True:
+        try:
+            consume(config, handler)
+        except (AMQPError, OSError) as error:
+            log.warning("Broker connection lost (%s), reconnecting in %s s", type(error).__name__, RECONNECT_DELAY_S)
+            time.sleep(RECONNECT_DELAY_S)
+
+
+if __name__ == "__main__":
     try:
-        message = json.loads(body)
-        document_id = message.get("documentId")
-        file_path = message.get("filePath")
-        
-        print(f"Processing Document ID: {document_id}")
-
-        if not os.path.exists(file_path):
-            print(f"ERROR: File not found at {file_path}")
-            ch.basic_ack(delivery_tag=method.delivery_tag)
-            return
-
-        image = Image.open(file_path)
-        image_np = np.array(image)
-
-        results = reader.readtext(image_np)
-        
-        detected_texts = []
-        total_confidence = 0
-        
-        for (bbox, text, prob) in results:
-            detected_texts.append(text)
-            total_confidence += prob
-
-        average_confidence = 0
-        if len(results) > 0:
-            average_confidence = total_confidence / len(results)
-
-        raw_text_joined = " ".join(detected_texts)
-        
-        tc_kimlik_match = re.search(r'\b\d{11}\b', raw_text_joined)
-        extracted_id = tc_kimlik_match.group(0) if tc_kimlik_match else "NOT_FOUND"
-        
-        dates_found = re.findall(r'\b\d{2}[./-]\d{2}[./-]\d{4}\b', raw_text_joined)
-
-        extracted_data = {
-            "document_type": "NATIONAL_ID" if tc_kimlik_match else "UNKNOWN_DOCUMENT",
-            "confidence_score": round(average_confidence, 2),
-            "extracted_identity_number": extracted_id,
-            "extracted_dates": dates_found,
-            "raw_text": detected_texts
-        }
-
-        result_payload = {
-            "documentId": document_id,
-            "extractedData": extracted_data,
-            "status": "VERIFIED" if tc_kimlik_match else "REJECTED"
-        }
-
-        ch.basic_publish(
-            exchange='',
-            routing_key='kyc-document-result-queue',
-            body=json.dumps(result_payload)
-        )
-        print(f"[{time.strftime('%X')}] [v] Analysis complete! Result sent to Java.")
-
-        ch.basic_ack(delivery_tag=method.delivery_tag)
-
-    except Exception as e:
-        print(f"Error processing message: {e}")
-        ch.basic_ack(delivery_tag=method.delivery_tag)
-
-def main():
-    print("Connecting to CloudAMQP...")
-    params = pika.URLParameters(AMQP_URL)
-    connection = pika.BlockingConnection(params)
-    channel = connection.channel()
-
-    channel.queue_declare(queue='kyc-document-request-queue', durable=True)
-    channel.queue_declare(queue='kyc-document-result-queue', durable=True)
-
-    channel.basic_qos(prefetch_count=1)
-    
-    channel.basic_consume(queue='kyc-document-request-queue', on_message_callback=process_document)
-
-    print(' [*] Python AI Worker is successfully connected and waiting for messages. To exit press CTRL+C')
-    channel.start_consuming()
-
-if __name__ == '__main__':
-    main()
+        main()
+    except KeyboardInterrupt:
+        pass
