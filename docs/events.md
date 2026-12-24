@@ -1,12 +1,13 @@
 # Events
 
-> **TARGET DESIGN, NOT YET IMPLEMENTED.** This describes where the system is heading. For what the code does today, see [architecture.md](architecture.md).
+The authoritative definition is [`contracts/events.v1.schema.json`](../contracts/events.v1.schema.json). The tests of both services validate against it ([ADR 0010](adr/0010-shared-event-schema.md)).
 
-This is the planned event contract. Nothing here is implemented yet. Payloads are illustrative JSON and will be formalised (JSON Schema) in Phase 3.
+| Event | Status |
+| --- | --- |
+| `DocumentOcrRequested`, `DocumentOcrCompleted`, `ProcessingFailed` | Implemented |
+| `CaseSubmitted`, `CaseDecided`, `ManualReviewResolved`, `FaceMatchRequested`, `FaceMatchCompleted` | Planned, see [below](#planned-events) |
 
-## Relation to the current code
-
-Today there is no "case" and no event envelope. The aggregate is a single `KycDocument` with status `PENDING`, `VERIFIED` or `REJECTED`, and the queues carry bare JSON (`documentId`, `filePath`). In this document a *case* is the future aggregate that groups a document and, later, a selfie. Until cases exist, read "case" as "document". State names match [architecture.md](architecture.md): `PENDING`, `PROCESSING`, `VERIFIED`, `REJECTED`, `MANUAL_REVIEW`. Face match and liveness are possible later steps, not part of the first implementation.
+A *case* is the future aggregate that groups a document and, later, a selfie. Until cases exist, a document is its own case and `caseId` equals `documentId`.
 
 ## Envelope
 
@@ -26,123 +27,65 @@ Every event shares one envelope. Delivery is at-least-once, so consumers must de
 
 | Field | Notes |
 | --- | --- |
-| `eventId` | UUID, unique per event. Idempotency key. |
+| `eventId` | UUID, unique per event. Idempotency key. The worker derives it from the request's `eventId`, so repeating a request repeats the `eventId`. |
 | `eventType` | Name from the catalogue below. Also the RabbitMQ routing key, prefixed `kyc.` (e.g. `kyc.DocumentOcrRequested`). |
 | `eventVersion` | Integer, increased on breaking payload changes. |
 | `occurredAt` | UTC, ISO 8601. |
 | `correlationId` | Same for every event in one case's processing. |
 | `caseId` | UUID of the KYC case. |
 
-Documents are never embedded in events. Events carry a `storageKey` resolved through `StorageService` (a target abstraction; today the queue message carries a local `filePath`).
+Images are never embedded in events. Events carry a `storageKey`, which each service resolves in its own configured storage directory.
 
-## Event catalogue
+## Implemented events
 
-### CaseSubmitted
-Emitted by `cases` when a case with its documents is accepted.
+### DocumentOcrRequested
+Sent by the backend when a document is uploaded, consumed by the worker.
 
 ```json
 {
-  "applicantRef": "synthetic-0001",
-  "documents": [
-    { "documentId": "…", "kind": "ID_FRONT", "storageKey": "cases/…/id_front.jpg" },
-    { "documentId": "…", "kind": "SELFIE",   "storageKey": "cases/…/selfie.jpg" }
-  ]
+  "documentId": "3b9a5c6e-2f0a-4d57-8f3c-9b1f0a7d1e42",
+  "storageKey": "0d5f4a52-7c0e-4f57-9d3c-6a4b8f1e2c11.jpg",
+  "documentType": "ID_CARD"
 }
-```
-
-### DocumentOcrRequested
-Emitted by `cases`, consumed by the Python worker.
-
-```json
-{ "documentId": "…", "storageKey": "cases/…/id_front.jpg", "documentType": "ID_CARD" }
 ```
 
 ### DocumentOcrCompleted
-Emitted by the worker.
+Sent by the worker. A field is `null` if it was not found. `confidence` is the mean confidence of all text blocks.
 
 ```json
 {
-  "documentId": "…",
-  "fields": { "fullName": "…", "dateOfBirth": "1990-01-31", "documentNumber": "…", "expiryDate": "2030-01-31" },
-  "confidence": 0.93
+  "documentId": "3b9a5c6e-2f0a-4d57-8f3c-9b1f0a7d1e42",
+  "fields": { "documentNumber": "10000000146", "dateOfBirth": "1990-01-31", "expiryDate": "2030-01-31" },
+  "confidence": 0.93,
+  "textBlockCount": 14
 }
 ```
 
-### FaceMatchRequested
-Emitted by `cases`, consumed by the worker.
-
-```json
-{ "idDocumentStorageKey": "cases/…/id_front.jpg", "selfieStorageKey": "cases/…/selfie.jpg" }
-```
-
-### FaceMatchCompleted
-Emitted by the worker.
-
-```json
-{ "score": 0.88, "livenessPassed": true }
-```
-
 ### ProcessingFailed
-Emitted when a worker step exhausts its retries and lands in the DLQ, so the case does not stall.
+Sent by the worker when it gives up on a document, so the document does not stall. `reason` is `RETRIES_EXHAUSTED`, `FILE_NOT_FOUND` or `UNREADABLE_IMAGE`.
 
 ```json
-{ "step": "OCR", "reason": "RETRIES_EXHAUSTED", "attempts": 5 }
+{ "documentId": "3b9a5c6e-2f0a-4d57-8f3c-9b1f0a7d1e42", "step": "OCR", "reason": "RETRIES_EXHAUSTED", "attempts": 5 }
 ```
-
-### CaseDecided
-Emitted by `decision` once all required results are in, or a failure forces a fallback.
-
-```json
-{ "outcome": "VERIFIED", "reasons": ["OCR_CONFIDENCE_OK", "FACE_MATCH_OK"] }
-```
-
-`outcome` is one of `VERIFIED`, `REJECTED`, `MANUAL_REVIEW`.
-
-### ManualReviewResolved
-Emitted by `review` when a reviewer finishes a `MANUAL_REVIEW` case.
-
-```json
-{ "outcome": "REJECTED", "reviewerRef": "synthetic-reviewer-1", "note": "…" }
-```
-
-`outcome` is `VERIFIED` or `REJECTED` only.
-
-## Case state transitions
-
-```mermaid
-stateDiagram-v2
-    [*] --> PENDING: CaseSubmitted
-    PENDING --> PROCESSING: OCR / face-match requested
-    PENDING --> MANUAL_REVIEW: stuck beyond timeout
-    PROCESSING --> PROCESSING: partial result received
-    PROCESSING --> VERIFIED: CaseDecided(VERIFIED)
-    PROCESSING --> REJECTED: CaseDecided(REJECTED)
-    PROCESSING --> MANUAL_REVIEW: CaseDecided(MANUAL_REVIEW) or ProcessingFailed
-    MANUAL_REVIEW --> VERIFIED: ManualReviewResolved(VERIFIED)
-    MANUAL_REVIEW --> REJECTED: ManualReviewResolved(REJECTED)
-    VERIFIED --> [*]
-    REJECTED --> [*]
-```
-
-`VERIFIED` and `REJECTED` are terminal. A late or duplicate event arriving in a terminal state is ignored and logged. A `ProcessingFailed` event moves the case to `MANUAL_REVIEW` rather than failing it silently.
-
-## Decision rules (initial, to be tuned)
-
-Planned inputs: OCR confidence, document expiry, face-match score, liveness.
-
-| Condition | Outcome |
-| --- | --- |
-| Document expired, or liveness failed | `REJECTED` |
-| Face score and OCR confidence both above their thresholds | `VERIFIED` |
-| Anything in between, or a processing failure | `MANUAL_REVIEW` |
-
-Thresholds are configuration, not code constants.
 
 ## Delivery and reliability
 
-- **Publishing:** transactional outbox, see [ADR 0002](adr/0002-transactional-outbox.md).
-- **Consuming:** idempotent. Each consumer stores handled `eventId`s with its side effects in one transaction.
-- **Retry:** failed messages go to a per-queue retry queue with TTL and return to the main queue. Planned backoff: 5 s, 30 s, 2 min, 10 min.
-- **DLQ:** after the final attempt the message is dead-lettered and a `ProcessingFailed` event is emitted.
-- **Ordering:** not assumed. State transitions are checked against the current state and out-of-order or duplicate events are ignored.
-- **Routing:** topic exchange `kyc.events`. Queue names follow `<consumer>.<eventType>`, retry queues add `.retry`, dead-letter queues add `.dlq`.
+- **Routing:** topic exchange `kyc.events`, routing key `kyc.<eventType>`. Queues are named `<consumer>.<eventType>`, with `.retry.<milliseconds>` and `.dlq` queues next to them.
+- **Publishing:** persistent, mandatory and confirmed. The backend publishes through the [transactional outbox](adr/0002-transactional-outbox.md).
+- **Consuming:** at least once. The backend stores handled `eventId`s in the same transaction as their effects.
+- **Retry:** 5 s, 30 s, 2 min, 10 min, then dead-letter queue ([ADR 0007](adr/0007-retry-and-dead-letter.md)).
+- **Ordering:** not assumed. State transitions are checked against the current state, and late events are ignored and logged.
+- **Invalid events:** unknown versions and malformed messages go to the dead-letter queue without a retry.
+
+The document states are described in [architecture.md](architecture.md#3-document-states), and the decision rules in [ADR 0008](adr/0008-backend-decides.md).
+
+## Planned events
+
+**Not implemented.** They will be added to the schema when something consumes them.
+
+| Event | Purpose |
+| --- | --- |
+| `CaseSubmitted` | A case with all its documents was accepted. |
+| `CaseDecided` | A case reached `VERIFIED`, `REJECTED` or `MANUAL_REVIEW`. |
+| `ManualReviewResolved` | A reviewer decided a case as `VERIFIED` or `REJECTED`. |
+| `FaceMatchRequested`, `FaceMatchCompleted` | Compare the card photo with a selfie, including a liveness check. |

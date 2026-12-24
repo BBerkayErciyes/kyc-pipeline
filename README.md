@@ -1,10 +1,12 @@
 ﻿# KYC Document Pipeline
 
-A learning project that processes identity-document uploads asynchronously. A Spring Boot API accepts a file, stores it, and queues an OCR job on RabbitMQ. A Python worker reads the image with EasyOCR and sends the result back, and the API updates the document's status.
+A learning project that processes identity-document uploads asynchronously and does not lose work when a part of it fails. A Spring Boot API accepts an image and queues it on RabbitMQ. A Python worker reads it with EasyOCR. The API then verifies the document, rejects it, or sends it to a person for review.
 
-It works end to end for the happy path, but it is a prototype. It has known reliability gaps, listed in [docs/architecture.md](docs/architecture.md), and the design that closes them is documented but not built yet.
+> Use synthetic data only. Images and extracted data are stored unencrypted, and the checks do not prove that a document is genuine.
 
-## How it works today
+[![CI](https://github.com/BBerkayErciyes/kyc-system-workspace/actions/workflows/ci.yml/badge.svg)](https://github.com/BBerkayErciyes/kyc-system-workspace/actions/workflows/ci.yml)
+
+## How it works
 
 ```mermaid
 sequenceDiagram
@@ -12,24 +14,26 @@ sequenceDiagram
     participant API as core-backend (Spring Boot)
     participant DB as PostgreSQL
     participant MQ as RabbitMQ
-    participant AI as ai-service (Python, EasyOCR)
+    participant W as ai-service (Python, EasyOCR)
 
     C->>API: POST /api/v1/kyc/upload (JWT)
-    API->>DB: save document (PENDING) and outbox event
+    API->>DB: document + outbox event, one transaction
     API-->>C: documentId
-    API->>MQ: outbox relay: kyc-document-request-queue
-    MQ->>AI: job
-    AI->>MQ: kyc-document-result-queue
+    API->>MQ: relay: DocumentOcrRequested
+    MQ->>W: job
+    W->>MQ: DocumentOcrCompleted or ProcessingFailed
     MQ->>API: result
-    API->>DB: status VERIFIED / REJECTED + extracted data
+    API->>DB: VERIFIED, REJECTED or MANUAL_REVIEW
 ```
 
-- **core-backend**: Java, Spring Boot, Spring Security with JWT, Spring Data JPA, PostgreSQL. Writes jobs to a transactional outbox, relays them to RabbitMQ, and consumes results. A Resilience4j circuit breaker protects the relay.
-- **ai-service**: a single Python script (`app.py`) using EasyOCR and Pika. It looks for an 11-digit number in the OCR text. If it finds one, the document is `VERIFIED`, otherwise `REJECTED`. This is a simple heuristic, not real identity verification.
-- **Broker**: RabbitMQ (CloudAMQP in development).
-- The worker reads the uploaded file from the path in the message, so both services currently need access to the same filesystem.
+- **Transactional outbox:** uploads succeed while the broker is down, and no event is lost.
+- **Idempotent consumers:** a message that is delivered twice has one effect.
+- **Delayed retries and dead-letter queues** in both services.
+- **Manual review:** unclear results, failures and timeouts go to a reviewer instead of being rejected.
+- **Upload checks:** JPEG and PNG only, recognised by content, stored under generated names.
+- **One event schema** that the tests of both services check against.
 
-Details and known weaknesses: [docs/architecture.md](docs/architecture.md).
+[docs/architecture.md](docs/architecture.md) has the details, the failure handling and the known limitations.
 
 ## Getting started
 
@@ -79,7 +83,17 @@ pip install -r requirements.txt
 python app.py
 ```
 
-The worker exits at startup if `RABBITMQ_URL` is missing.
+The worker exits at startup if `RABBITMQ_URL` is missing. It reads images from `core-backend/uploads`. If you change `STORAGE_ROOT` for the backend, set the same directory for the worker.
+
+Until the worker has created its queue for the first time, the backend logs that requests cannot be routed and keeps them in the outbox.
+
+### 6. Create a reviewer
+
+Register a user through the API, then make it an admin in the database:
+
+```bash
+docker compose exec postgres psql -U postgres -d kyc_db -c "UPDATE users SET role = 'ADMIN' WHERE email = 'reviewer@example.com'"
+```
 
 ### Tests
 
@@ -88,7 +102,13 @@ cd core-backend
 ./mvnw verify
 ```
 
-The integration tests start PostgreSQL and RabbitMQ with Testcontainers, so Docker must be running. They do not read your local configuration.
+```bash
+cd ai-service
+pip install -r requirements-dev.txt
+pytest
+```
+
+Both suites start their infrastructure with Testcontainers, so Docker must be running. They do not read your local configuration, and the worker's tests do not need EasyOCR.
 
 ## API
 
@@ -103,33 +123,36 @@ Base path `/api/v1`.
 
 Upload errors: 400 (empty or invalid), 413 (too large), 415 (not a JPEG or PNG).
 
-Document statuses today: `PENDING`, `VERIFIED`, `REJECTED`.
+Document statuses: `PENDING`, `PROCESSING`, `MANUAL_REVIEW`, `VERIFIED`, `REJECTED`.
 
-## Known limitations
+### Manual review (admins only)
 
-- Failed jobs are acknowledged and dropped. There is no retry and no dead-letter queue.
-- Messages are not deduplicated, so a redelivery repeats the work.
-- Uploads are stored on local disk, and the worker needs access to the same path.
-
-The full list is in [docs/architecture.md](docs/architecture.md).
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/reviews` | The 50 oldest open reviews. |
+| GET | `/reviews/{documentId}/image` | The uploaded image. |
+| POST | `/reviews/{documentId}/resolution` | Decide: `{"outcome": "VERIFIED" or "REJECTED", "note": "..."}`. Returns 409 if the document is not in review or belongs to the reviewer. |
 
 ## Roadmap
 
-Planned, not implemented. Order is a suggestion.
+Done:
 
-1. **Reliable publishing** (done): transactional outbox ([ADR 0002](docs/adr/0002-transactional-outbox.md)).
-2. **Retry and dead-letter queues** for both the request and result queues ([ADR 0001](docs/adr/0001-rabbitmq-over-kafka.md)).
-3. **Idempotent consumers** keyed on `eventId`.
-4. **`MANUAL_REVIEW` state** for low-confidence results and exhausted retries, with a reviewer step.
-5. **Storage abstraction** so the worker no longer depends on a shared local path.
-6. **Event contract** with an envelope and versioned payloads ([docs/events.md](docs/events.md)).
-7. **Module boundaries** inside the backend ([ADR 0003](docs/adr/0003-modular-monolith.md)).
-8. Tests, structured logging, and metrics.
+1. Transactional outbox ([ADR 0002](docs/adr/0002-transactional-outbox.md))
+2. Retry and dead-letter queues ([ADR 0007](docs/adr/0007-retry-and-dead-letter.md))
+3. Idempotent consumers ([ADR 0002](docs/adr/0002-transactional-outbox.md))
+4. `MANUAL_REVIEW` state and review API ([ADR 0009](docs/adr/0009-manual-review.md))
+5. Storage abstraction with a local implementation ([ADR 0005](docs/adr/0005-upload-validation-and-storage.md))
+6. Versioned event contract ([ADR 0010](docs/adr/0010-shared-event-schema.md))
+
+Open:
+
+7. Module boundaries enforced by tests ([ADR 0003](docs/adr/0003-modular-monolith.md))
+8. Object storage, so the services no longer share a directory
+9. Replay tool for dead letters
+10. Encryption and retention rules for personal data
 
 ## Documentation
 
-- [docs/architecture.md](docs/architecture.md): current flow, weaknesses, target design.
-- [docs/events.md](docs/events.md): planned event contract (target).
-- [docs/adr/](docs/adr/): architecture decision records (target).
-
-The ADRs and the event contract describe the target design and are marked as such. Treat anything in them as a plan until the roadmap item is done.
+- [docs/architecture.md](docs/architecture.md): components, flow, failure handling, limitations
+- [docs/events.md](docs/events.md): event contract
+- [docs/adr/](docs/adr/): decisions and their trade-offs

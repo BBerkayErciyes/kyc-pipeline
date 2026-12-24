@@ -1,8 +1,8 @@
 # ADR 0003: Modular monolith
 
-> **TARGET DESIGN, NOT YET IMPLEMENTED.** This describes where the system is heading. For what the code does today, see [architecture.md](../architecture.md).
+> **TARGET DESIGN, ONLY PARTLY IMPLEMENTED.** For what the code does today, see [architecture.md](../architecture.md).
 
-- Status: Target design, not implemented. Today the backend is one Spring Boot application organised in layers (`controller`, `service`, `repository`, `entity`), not in modules.
+- Status: Partly implemented. The backend is one deployable, and `storage`, `outbox`, `messaging`, `decision` and `review` are separate packages. There is no `cases` module, packages still share the document entity, and no test enforces the boundaries.
 - Date: 2026-12-24
 
 ## Context
@@ -13,7 +13,7 @@ The domain has clear parts (cases, documents, decisioning, manual review) but on
 
 Build one Spring Boot application with explicit modules (`cases`, `documents`, `decision`, `review`, `messaging`). Modules talk through public interfaces and domain events, never through each other's tables or internal classes. Module boundaries are enforced with tests (for example Spring Modulith or ArchUnit).
 
-The Python OCR and face-match worker is the one separate deployable. It talks to the monolith only through RabbitMQ events and a shared document location. Today that is a local path in the message (a coupling listed as a weakness in architecture.md); the target is a `StorageService` abstraction.
+The Python OCR and face-match worker is the one separate deployable. It talks to the monolith only through RabbitMQ events and a shared document location. Events carry a storage key, which the backend's `StorageService` and the worker each resolve in their own configured directory.
 
 ## Consequences
 
