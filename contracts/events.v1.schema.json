@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KYC events, version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eventId",
+    "eventType",
+    "eventVersion",
+    "occurredAt",
+    "correlationId",
+    "caseId",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "enum": [
+        "DocumentOcrRequested",
+        "DocumentOcrCompleted",
+        "ProcessingFailed"
+      ]
+    },
+    "eventVersion": {
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "caseId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "eventType": {
+            "const": "DocumentOcrRequested"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/documentOcrRequested"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "eventType": {
+            "const": "DocumentOcrCompleted"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/documentOcrCompleted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "eventType": {
+            "const": "ProcessingFailed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/processingFailed"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "documentOcrRequested": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "documentId",
+        "storageKey",
+        "documentType"
+      ],
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "storageKey": {
+          "type": "string",
+          "pattern": "^[0-9a-f-]{36}\\.(jpg|png)$"
+        },
+        "documentType": {
+          "const": "ID_CARD"
+        }
+      }
+    },
+    "documentOcrCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "documentId",
+        "fields",
+        "confidence",
+        "textBlockCount"
+      ],
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "documentNumber",
+            "dateOfBirth",
+            "expiryDate"
+          ],
+          "properties": {
+            "documentNumber": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9]{11}$"
+            },
+            "dateOfBirth": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            },
+            "expiryDate": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            }
+          }
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "textBlockCount": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "processingFailed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "documentId",
+        "step",
+        "reason",
+        "attempts"
+      ],
+      "properties": {
+        "documentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "step": {
+          "const": "OCR"
+        },
+        "reason": {
+          "enum": [
+            "RETRIES_EXHAUSTED",
+            "FILE_NOT_FOUND",
+            "UNREADABLE_IMAGE"
+          ]
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}
