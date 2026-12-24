@@ -1,1 +1,45 @@
 .vs/
+
+# Java / Gradle / Maven
+target/
+build/
+.gradle/
+out/
+*.class
+hs_err_pid*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Env and secrets
+.env
+.env.*
+!.env.example
+env.properties
+*.pem
+*.key
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.project
+.classpath
+.settings/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local runtime data
+/data/
+/storage/
+uploads/
+*.log

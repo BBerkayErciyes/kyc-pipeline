@@ -56,10 +56,11 @@ State model today: `PENDING -> VERIFIED | REJECTED`.
 | 8 | Upload handling | The original filename is used in the stored path without sanitising, and the file is fully read into memory. No size or content-type validation is visible. |
 | 9 | Observability | `System.out` logging only, no correlation ID between upload, request and result, no metrics on queue depth or stuck `PENDING` documents. |
 | 10 | Credentials in history | A broker credential was committed in `ai-service/app.py` in commit `0e15441`. It must be treated as compromised and rotated. |
+| 11 | Breaker config | In `application.yml` the `resilience4j.circuitbreaker` block is indented under `spring.jpa`, so the `rabbitmqBreaker` settings are most likely not applied and library defaults are used. |
 
 ## 3. Target design
 
-Not implemented. This is the plan.
+Not implemented. This is the plan. Decisions are recorded in [docs/adr](adr/), and the planned event contract is in [events.md](events.md).
 
 ### 3.1 Transactional outbox (fixes #1)
 
