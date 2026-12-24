@@ -1,6 +1,6 @@
 # ADR 0006: Fail the upload when the broker is unavailable
 
-- Status: Implemented, to be superseded by [ADR 0002](0002-transactional-outbox.md)
+- Status: Superseded by [ADR 0002](0002-transactional-outbox.md)
 - Date: 2026-12-24
 
 ## Context

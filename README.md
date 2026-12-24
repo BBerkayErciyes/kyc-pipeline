@@ -15,16 +15,16 @@ sequenceDiagram
     participant AI as ai-service (Python, EasyOCR)
 
     C->>API: POST /api/v1/kyc/upload (JWT)
-    API->>DB: save document (PENDING)
-    API->>MQ: kyc-document-request-queue
+    API->>DB: save document (PENDING) and outbox event
     API-->>C: documentId
+    API->>MQ: outbox relay: kyc-document-request-queue
     MQ->>AI: job
     AI->>MQ: kyc-document-result-queue
     MQ->>API: result
     API->>DB: status VERIFIED / REJECTED + extracted data
 ```
 
-- **core-backend**: Java, Spring Boot, Spring Security with JWT, Spring Data JPA, PostgreSQL. Publishes jobs and consumes results. Publishing is wrapped in a Resilience4j circuit breaker.
+- **core-backend**: Java, Spring Boot, Spring Security with JWT, Spring Data JPA, PostgreSQL. Writes jobs to a transactional outbox, relays them to RabbitMQ, and consumes results. A Resilience4j circuit breaker protects the relay.
 - **ai-service**: a single Python script (`app.py`) using EasyOCR and Pika. It looks for an 11-digit number in the OCR text. If it finds one, the document is `VERIFIED`, otherwise `REJECTED`. This is a simple heuristic, not real identity verification.
 - **Broker**: RabbitMQ (CloudAMQP in development).
 - The worker reads the uploaded file from the path in the message, so both services currently need access to the same filesystem.
@@ -101,16 +101,14 @@ Base path `/api/v1`.
 | POST | `/kyc/upload` | Bearer JWT | Upload an ID image (`multipart/form-data`, key `file`; JPEG or PNG, up to 10 MB). Returns `documentId` and `status`. |
 | GET | `/kyc/my-documents` | Bearer JWT | List the caller's documents with status and extracted data. |
 
-Upload errors: 400 (empty or invalid), 413 (too large), 415 (not a JPEG or PNG), 503 (broker unavailable, safe to retry).
+Upload errors: 400 (empty or invalid), 413 (too large), 415 (not a JPEG or PNG).
 
 Document statuses today: `PENDING`, `VERIFIED`, `REJECTED`.
 
 ## Known limitations
 
-- The database write and the message publish are not atomic, so a document can stay `PENDING` forever.
 - Failed jobs are acknowledged and dropped. There is no retry and no dead-letter queue.
 - Messages are not deduplicated, so a redelivery repeats the work.
-- Uploads fail with 503 while RabbitMQ is unavailable.
 - Uploads are stored on local disk, and the worker needs access to the same path.
 
 The full list is in [docs/architecture.md](docs/architecture.md).
@@ -119,7 +117,7 @@ The full list is in [docs/architecture.md](docs/architecture.md).
 
 Planned, not implemented. Order is a suggestion.
 
-1. **Reliable publishing**: transactional outbox ([ADR 0002](docs/adr/0002-transactional-outbox.md)).
+1. **Reliable publishing** (done): transactional outbox ([ADR 0002](docs/adr/0002-transactional-outbox.md)).
 2. **Retry and dead-letter queues** for both the request and result queues ([ADR 0001](docs/adr/0001-rabbitmq-over-kafka.md)).
 3. **Idempotent consumers** keyed on `eventId`.
 4. **`MANUAL_REVIEW` state** for low-confidence results and exhausted retries, with a reviewer step.

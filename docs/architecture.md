@@ -20,9 +20,11 @@ sequenceDiagram
     C->>API: POST /api/v1/kyc/upload (JWT, multipart)
     API->>API: validate content (JPEG/PNG, max 10 MB)
     API->>FS: write <uuid>.<ext> through StorageService
-    API->>DB: INSERT kyc_documents (PENDING)
-    API->>MQ: publish {documentId, filePath} to kyc-document-request-queue
+    API->>DB: one transaction: INSERT kyc_documents (PENDING) + outbox_events
     API-->>C: 200 {documentId, status}
+    API->>DB: relay locks unsent outbox_events
+    API->>MQ: publish {documentId, filePath} to kyc-document-request-queue, wait for confirm
+    API->>DB: mark event sent
     MQ->>AI: deliver (prefetch=1)
     AI->>FS: open filePath
     AI->>AI: OCR + regex (11-digit ID, dates)
@@ -32,15 +34,7 @@ sequenceDiagram
     L->>DB: UPDATE status (VERIFIED / REJECTED) + extractedData
 ```
 
-Circuit breaker path (Resilience4j `rabbitmqBreaker`):
-
-```mermaid
-flowchart TD
-    A[KycDocumentPublisher.publish] --> B{breaker closed and broker up?}
-    B -->|yes| C[return 200 PENDING]
-    B -->|no| D[delete new row and file]
-    D --> E[return 503 to client]
-```
+If the broker is down, uploads still succeed. Their events wait in `outbox_events`, and a Resilience4j circuit breaker (`rabbitmqBreaker`) around the relay's publish call keeps it from waiting for a timeout on every poll.
 
 State model today: `PENDING -> VERIFIED | REJECTED`.
 
@@ -48,37 +42,22 @@ State model today: `PENDING -> VERIFIED | REJECTED`.
 
 | # | Area | Problem |
 |---|------|---------|
-| 1 | Dual write | The DB insert and the broker publish are not atomic. If the process dies between them, a `PENDING` row exists with no message and nothing ever retries it. A failed publish is handled by deleting the row and returning 503, so uploads depend on the broker being up. |
-| 2 | Poison messages | `ai-service` acks on every exception and on "file not found", so a failed message is silently dropped and the document stays `PENDING` forever. There is no retry, no dead-letter queue, no failure signal back to the backend. |
-| 3 | Result listener | `RabbitMQResultListener` catches all exceptions and only logs. Result messages that fail to process are lost (auto-ack), and unknown document IDs are ignored silently. |
-| 4 | No idempotency | Redelivered request messages re-run OCR and re-publish results. Redelivered results re-apply state with no version or dedupe check, so a late duplicate can overwrite a newer state. |
-| 5 | Wrong semantic for failures | Low-confidence OCR is hard-rejected with no human in the loop. Verification only checks for any 11-digit number (no checksum, no confidence threshold). |
-| 6 | Shared filesystem | The worker reads `filePath` from the message, so backend and worker must share a local disk path. `StorageService` hides this inside the backend, but the message still carries a path. |
-| 7 | Observability | `System.out` logging only, no correlation ID between upload, request and result, no metrics on queue depth or stuck `PENDING` documents. |
+| 1 | Poison messages | `ai-service` acks on every exception and on "file not found", so a failed message is silently dropped and the document stays `PENDING` forever. There is no retry, no dead-letter queue, no failure signal back to the backend. |
+| 2 | Result listener | `RabbitMQResultListener` catches all exceptions and only logs. Result messages that fail to process are lost (auto-ack), and unknown document IDs are ignored silently. |
+| 3 | No idempotency | Redelivered request messages re-run OCR and re-publish results. Redelivered results re-apply state with no version or dedupe check, so a late duplicate can overwrite a newer state. |
+| 4 | Wrong semantic for failures | Low-confidence OCR is hard-rejected with no human in the loop. Verification only checks for any 11-digit number (no checksum, no confidence threshold). |
+| 5 | Shared filesystem | The worker reads `filePath` from the message, so backend and worker must share a local disk path. `StorageService` hides this inside the backend, but the message still carries a path. |
+| 6 | Observability | `System.out` logging only, no correlation ID between upload, request and result, no metrics on queue depth or stuck `PENDING` documents. |
 
 ## 3. Target design
 
-Not implemented. This is the plan. Decisions are recorded in [docs/adr](adr/), and the planned event contract is in [events.md](events.md).
+Not implemented unless stated otherwise. This is the plan. Decisions are recorded in [docs/adr](adr/), and the planned event contract is in [events.md](events.md).
 
-### 3.1 Transactional outbox (fixes #1)
+### 3.1 Transactional outbox
 
-The upload transaction writes the document row and an `outbox_events` row together. A relay publishes unsent rows and marks them sent.
+Implemented, see [ADR 0002](adr/0002-transactional-outbox.md).
 
-```mermaid
-flowchart LR
-    U[upload] --> T{{one DB transaction}}
-    T --> D[(kyc_documents)]
-    T --> O[(outbox_events)]
-    O --> R[outbox relay: poll or CDC]
-    R -->|publish with publisher confirms| MQ[(request queue)]
-    R -->|mark sent_at| O
-```
-
-- `outbox_events(id, aggregate_id, type, payload, created_at, sent_at, attempts)`.
-- Relay is at-least-once; combined with idempotent consumers this gives effectively-once processing.
-- The upload path no longer publishes: a broker outage does not fail the upload, it only delays delivery.
-
-### 3.2 Retry and dead-letter queue (fixes #2, #3)
+### 3.2 Retry and dead-letter queue (fixes #1, #2)
 
 ```mermaid
 flowchart LR
@@ -94,14 +73,14 @@ flowchart LR
 - Same retry/DLQ treatment for the result queue on the backend side, with manual acks.
 - A consumer on the DLQ moves the document to `MANUAL_REVIEW`.
 
-### 3.3 Idempotent consumers (fixes #4)
+### 3.3 Idempotent consumers (fixes #3)
 
 - Every message carries `eventId` (outbox row ID) and `documentId`.
 - Backend: a `processed_events(event_id PRIMARY KEY)` table, inserted in the same transaction as the state change. A duplicate hits the unique constraint and is acked and skipped.
 - Backend state transitions are guarded: only allowed from the expected prior state (see 3.4), and results carry a version or attempt number so stale results are ignored.
 - Worker: skip documents already in a terminal state, or dedupe on `eventId`.
 
-### 3.4 MANUAL_REVIEW state (fixes #5)
+### 3.4 MANUAL_REVIEW state (fixes #4)
 
 ```mermaid
 stateDiagram-v2

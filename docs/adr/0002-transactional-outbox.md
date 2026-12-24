@@ -1,21 +1,23 @@
 # ADR 0002: Transactional outbox for publishing events
 
-> **TARGET DESIGN, NOT YET IMPLEMENTED.** This describes where the system is heading. For what the code does today, see [architecture.md](../architecture.md).
-
-- Status: Target design, not implemented.
+- Status: Implemented for publishing. Idempotent consumers follow in a later phase.
 - Date: 2026-12-24
 
 ## Context
 
 A state change in PostgreSQL and a message to RabbitMQ cannot be committed atomically. Writing to the database and then publishing can lose the event if the process crashes in between. Publishing first can announce a change that then rolls back.
 
-## Today
-
-`KycDocumentService.uploadDocument` saves the row and then publishes directly, guarded by a circuit breaker. If the publish fails after the commit, the document stays `PENDING` forever (weakness 1 in [architecture.md](../architecture.md)).
-
 ## Decision
 
 Write each outgoing event to an `outbox_events` table in the same database transaction as the state change. A relay process reads unpublished rows, publishes them to RabbitMQ with publisher confirms, and marks them published.
+
+Details of the relay (`OutboxRelay`):
+
+- It polls every second. Change data capture (Debezium) would cut the latency but needs Kafka Connect or a similar service to operate.
+- `FOR UPDATE SKIP LOCKED` lets several application instances relay at the same time.
+- Messages are published as mandatory. If no queue is bound, the broker returns the message and the row stays in the outbox.
+- Rows that failed before are tried last, so one bad row cannot block the rest.
+- The circuit breaker now wraps the relay's publish call. It stops the relay from waiting for a timeout on every poll during an outage. Unroutable messages do not count as failures, because the broker is healthy.
 
 Consumers are idempotent. Each consumer records processed `eventId`s in a `processed_events` table, in the same transaction as its own side effects, and skips duplicates.
 
@@ -24,5 +26,6 @@ Consumers are idempotent. Each consumer records processed `eventId`s in a `proce
 - Delivery is at-least-once. Duplicates are expected and handled by idempotent consumers, not avoided.
 - No event is lost if the app crashes after commit, and no event exists for a rolled-back change.
 - Adds latency (relay polling interval) and one more component to operate.
-- The outbox table needs cleanup of old published rows.
+- The row locks and one database connection are held while a batch waits for its confirms. Batches are limited to 50 events and a confirm to 5 seconds.
+- Old published rows are deleted every night after 7 days.
 - The Python worker follows the same rule for its own outputs: it deduplicates inputs by `eventId` and uses a deterministic result `eventId` derived from the request, so a re-run produces an identical, deduplicable event.
