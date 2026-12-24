@@ -33,7 +33,7 @@ Details and known weaknesses: [docs/architecture.md](docs/architecture.md).
 
 ## Getting started
 
-Prerequisites: Java 17, Python 3.10+, PostgreSQL, a RabbitMQ instance (local or CloudAMQP).
+Prerequisites: Java 17+, Python 3.10+, Docker with Compose.
 
 ### 1. Clone
 
@@ -44,36 +44,51 @@ cd kyc-system-workspace
 
 ### 2. Configuration
 
-Secrets are read from environment files that are ignored by Git.
+Copy the three templates and fill in your own values. The copies are ignored by Git.
 
-**Backend**: create `core-backend/env.properties`:
+| Template | Copy to | Used by |
+| --- | --- | --- |
+| `.env.example` | `.env` | Docker Compose |
+| `core-backend/env.properties.example` | `core-backend/env.properties` | backend |
+| `ai-service/.env.example` | `ai-service/.env` | worker |
 
-```properties
-JWT_SECRET=<base64-encoded signing key>
-DB_PASSWORD=<postgresql password>
-RABBITMQ_URL=amqps://<user>:<password>@<host>/<vhost>
-# optional, defaults to postgres
-DB_USER=postgres
+### 3. Start PostgreSQL and RabbitMQ
+
+```bash
+docker compose up -d --wait
 ```
 
-The backend expects a PostgreSQL database named `kyc_db` on `localhost:5432` and listens on port `8081`.
+PostgreSQL is published on port **5433**, so it does not clash with a local installation on 5432. RabbitMQ uses 5672, and its management UI is on http://localhost:15672. All ports are bound to localhost.
 
-**Worker**: copy `ai-service/.env.example` to `ai-service/.env` and set `RABBITMQ_URL`. The worker exits at startup if it is missing.
-
-### 3. Run the backend
+### 4. Run the backend
 
 ```bash
 cd core-backend
 ./mvnw spring-boot:run
 ```
 
-### 4. Run the worker
+The API listens on port `8081`. Flyway creates the schema on first start.
+
+A database created before Flyway was introduced has no migration history, so startup fails. Either use the empty Compose database, or baseline the old one once by adding `SPRING_FLYWAY_BASELINE_ON_MIGRATE=true` to the environment for the first start.
+
+### 5. Run the worker
 
 ```bash
 cd ai-service
 pip install -r requirements.txt
 python app.py
 ```
+
+The worker exits at startup if `RABBITMQ_URL` is missing.
+
+### Tests
+
+```bash
+cd core-backend
+./mvnw verify
+```
+
+The integration tests start PostgreSQL and RabbitMQ with Testcontainers, so Docker must be running. They do not read your local configuration.
 
 ## API
 
@@ -83,8 +98,10 @@ Base path `/api/v1`.
 | --- | --- | --- | --- |
 | POST | `/auth/register` | none | Register a user (`email`, `password`). |
 | POST | `/auth/authenticate` | none | Log in and receive a JWT. |
-| POST | `/kyc/upload` | Bearer JWT | Upload an ID image (`multipart/form-data`, key `file`). Returns `documentId` and `status`. |
+| POST | `/kyc/upload` | Bearer JWT | Upload an ID image (`multipart/form-data`, key `file`; JPEG or PNG, up to 10 MB). Returns `documentId` and `status`. |
 | GET | `/kyc/my-documents` | Bearer JWT | List the caller's documents with status and extracted data. |
+
+Upload errors: 400 (empty or invalid), 413 (too large), 415 (not a JPEG or PNG), 503 (broker unavailable, safe to retry).
 
 Document statuses today: `PENDING`, `VERIFIED`, `REJECTED`.
 
@@ -93,8 +110,8 @@ Document statuses today: `PENDING`, `VERIFIED`, `REJECTED`.
 - The database write and the message publish are not atomic, so a document can stay `PENDING` forever.
 - Failed jobs are acknowledged and dropped. There is no retry and no dead-letter queue.
 - Messages are not deduplicated, so a redelivery repeats the work.
-- If RabbitMQ is unavailable, the circuit-breaker fallback saves a placeholder row. Because of the entity's `@PrePersist` hook, that row is stored as `PENDING`, not `REJECTED`.
-- Uploads are stored on local disk with the original filename in the path and no validation.
+- Uploads fail with 503 while RabbitMQ is unavailable.
+- Uploads are stored on local disk, and the worker needs access to the same path.
 
 The full list is in [docs/architecture.md](docs/architecture.md).
 

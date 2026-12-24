@@ -18,7 +18,8 @@ sequenceDiagram
     participant L as RabbitMQResultListener
 
     C->>API: POST /api/v1/kyc/upload (JWT, multipart)
-    API->>FS: write file
+    API->>API: validate content (JPEG/PNG, max 10 MB)
+    API->>FS: write <uuid>.<ext> through StorageService
     API->>DB: INSERT kyc_documents (PENDING)
     API->>MQ: publish {documentId, filePath} to kyc-document-request-queue
     API-->>C: 200 {documentId, status}
@@ -35,9 +36,10 @@ Circuit breaker path (Resilience4j `rabbitmqBreaker`):
 
 ```mermaid
 flowchart TD
-    A[uploadDocument] -->|exception, e.g. broker down| B{breaker}
-    B -->|fallbackUploadDocument| C[save row with filePath=SYSTEM_ERROR_COULD_NOT_SAVE_FILE, status REJECTED]
-    C --> D[return 200 to client]
+    A[KycDocumentPublisher.publish] --> B{breaker closed and broker up?}
+    B -->|yes| C[return 200 PENDING]
+    B -->|no| D[delete new row and file]
+    D --> E[return 503 to client]
 ```
 
 State model today: `PENDING -> VERIFIED | REJECTED`.
@@ -46,17 +48,13 @@ State model today: `PENDING -> VERIFIED | REJECTED`.
 
 | # | Area | Problem |
 |---|------|---------|
-| 1 | Dual write | The DB insert and the broker publish are not atomic. If the publish fails after the commit (or the process dies in between), a `PENDING` row exists with no message and nothing ever retries it. The reverse (message sent, DB rolled back) is also possible. |
+| 1 | Dual write | The DB insert and the broker publish are not atomic. If the process dies between them, a `PENDING` row exists with no message and nothing ever retries it. A failed publish is handled by deleting the row and returning 503, so uploads depend on the broker being up. |
 | 2 | Poison messages | `ai-service` acks on every exception and on "file not found", so a failed message is silently dropped and the document stays `PENDING` forever. There is no retry, no dead-letter queue, no failure signal back to the backend. |
 | 3 | Result listener | `RabbitMQResultListener` catches all exceptions and only logs. Result messages that fail to process are lost (auto-ack), and unknown document IDs are ignored silently. |
 | 4 | No idempotency | Redelivered request messages re-run OCR and re-publish results. Redelivered results re-apply state with no version or dedupe check, so a late duplicate can overwrite a newer state. |
-| 5 | Fallback is wrong | The fallback saves a row with status `REJECTED`, but `KycDocument.onCreate()` (`@PrePersist`) forces `PENDING`, so the row is stored as `PENDING` with a bogus `filePath`. A broker outage is also reported to the user as a document rejection, and the uploaded file is not kept. |
-| 6 | Wrong semantic for failures | `REJECTED` means both "not a valid ID" and "system could not process". Low-confidence OCR is also hard-rejected with no human in the loop. Verification only checks for any 11-digit number (no checksum, no confidence threshold). |
-| 7 | Shared filesystem | The worker reads `filePath` from the message, so backend and worker must share a local disk path. This breaks with separate hosts or containers. |
-| 8 | Upload handling | The original filename is used in the stored path without sanitising, and the file is fully read into memory. No size or content-type validation is visible. |
-| 9 | Observability | `System.out` logging only, no correlation ID between upload, request and result, no metrics on queue depth or stuck `PENDING` documents. |
-| 10 | Credentials in history | A broker credential was committed in `ai-service/app.py` in commit `0e15441`. It must be treated as compromised and rotated. |
-| 11 | Breaker config | In `application.yml` the `resilience4j.circuitbreaker` block is indented under `spring.jpa`, so the `rabbitmqBreaker` settings are most likely not applied and library defaults are used. |
+| 5 | Wrong semantic for failures | Low-confidence OCR is hard-rejected with no human in the loop. Verification only checks for any 11-digit number (no checksum, no confidence threshold). |
+| 6 | Shared filesystem | The worker reads `filePath` from the message, so backend and worker must share a local disk path. `StorageService` hides this inside the backend, but the message still carries a path. |
+| 7 | Observability | `System.out` logging only, no correlation ID between upload, request and result, no metrics on queue depth or stuck `PENDING` documents. |
 
 ## 3. Target design
 
@@ -78,7 +76,7 @@ flowchart LR
 
 - `outbox_events(id, aggregate_id, type, payload, created_at, sent_at, attempts)`.
 - Relay is at-least-once; combined with idempotent consumers this gives effectively-once processing.
-- The circuit breaker fallback is removed from the upload path: a broker outage no longer fails the upload, it only delays delivery.
+- The upload path no longer publishes: a broker outage does not fail the upload, it only delays delivery.
 
 ### 3.2 Retry and dead-letter queue (fixes #2, #3)
 
@@ -103,7 +101,7 @@ flowchart LR
 - Backend state transitions are guarded: only allowed from the expected prior state (see 3.4), and results carry a version or attempt number so stale results are ignored.
 - Worker: skip documents already in a terminal state, or dedupe on `eventId`.
 
-### 3.4 MANUAL_REVIEW state (fixes #5, #6)
+### 3.4 MANUAL_REVIEW state (fixes #5)
 
 ```mermaid
 stateDiagram-v2
@@ -118,13 +116,10 @@ stateDiagram-v2
 ```
 
 - `REJECTED` is reserved for a decision about the document. System failures go to `MANUAL_REVIEW` (or are retried), never to `REJECTED`.
-- `@PrePersist` stops overriding the status. The initial state is set explicitly.
 - A reason field (`rejectionReason` already exists) records why a document landed in `MANUAL_REVIEW`.
 - A scheduled job flags documents stuck in `PENDING`/`PROCESSING` beyond a timeout.
 
 ### 3.5 Supporting changes
 
-- Replace the shared-path contract with object storage (or a shared volume) and pass an object key.
-- Validate and sanitise uploads; stream to storage.
+- Replace the shared-path contract with a storage key that each side resolves itself.
 - Structured logging with a correlation ID; metrics for queue depth, DLQ size, and time spent in each state.
-- Rotate the leaked broker credential and keep secrets only in environment/secret stores.
