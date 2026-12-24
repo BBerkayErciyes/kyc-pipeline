@@ -9,7 +9,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.UUID;
 
-/** Keeps files in one directory on the local disk. */
+/** Keeps files in one directory on the local disk. The key is the file name. */
 @Service
 public class LocalStorageService implements StorageService {
 
@@ -21,26 +21,39 @@ public class LocalStorageService implements StorageService {
 
     @Override
     public String store(byte[] content, String extension) {
-        Path target = root.resolve(UUID.randomUUID() + "." + extension);
+        String key = UUID.randomUUID() + "." + extension;
         try {
             Files.createDirectories(root);
-            Files.write(target, content, StandardOpenOption.CREATE_NEW);
+            Files.write(resolve(key), content, StandardOpenOption.CREATE_NEW);
         } catch (IOException e) {
             throw new StorageException("Could not store file", e);
         }
-        return target.toString();
+        return key;
     }
 
     @Override
-    public void delete(String location) {
-        Path target = Path.of(location).toAbsolutePath().normalize();
-        if (!target.startsWith(root)) {
-            throw new StorageException("Location is outside the storage root");
-        }
+    public byte[] load(String key) {
         try {
-            Files.deleteIfExists(target);
+            return Files.readAllBytes(resolve(key));
+        } catch (IOException e) {
+            throw new StorageException("Could not read file", e);
+        }
+    }
+
+    @Override
+    public void delete(String key) {
+        try {
+            Files.deleteIfExists(resolve(key));
         } catch (IOException e) {
             throw new StorageException("Could not delete file", e);
         }
+    }
+
+    private Path resolve(String key) {
+        Path path = root.resolve(key).normalize();
+        if (!root.equals(path.getParent())) {
+            throw new StorageException("Invalid storage key");
+        }
+        return path;
     }
 }

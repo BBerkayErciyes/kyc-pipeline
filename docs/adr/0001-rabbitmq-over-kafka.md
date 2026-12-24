@@ -1,21 +1,15 @@
 # ADR 0001: RabbitMQ instead of Kafka
 
-> **TARGET DESIGN, NOT YET IMPLEMENTED.** This describes where the system is heading. For what the code does today, see [architecture.md](../architecture.md).
-
-- Status: Target design. RabbitMQ itself is in use today; the exchange, retry and DLQ topology below is not implemented.
+- Status: Implemented
 - Date: 2026-12-24
 
 ## Context
 
-The pipeline hands work to a Python worker (OCR today; face match is a possible later step) and receives results back. Work items are discrete tasks that need per-message acknowledgement, retry with delay, and a dead-letter destination. Volume is low and there is no requirement to replay history or run multiple independent stream processors.
-
-## Today
-
-A durable `kyc-document-request-queue` and `kyc-document-result-queue` on the default exchange. No retry queue, no DLQ, and the worker acks on every failure (see weaknesses in [architecture.md](../architecture.md)).
+The pipeline hands work to a Python worker (OCR today; face match may follow) and receives results back. Work items are discrete tasks that need per-message acknowledgement, retry with delay, and a dead-letter destination. Volume is low and there is no requirement to replay history or run multiple independent stream processors.
 
 ## Decision
 
-Use RabbitMQ with a topic exchange, one queue per consuming module or worker, per-queue retry queues (TTL plus dead-letter back to the main queue) and a DLQ.
+Use RabbitMQ with a topic exchange, one queue per consumer and event type, retry queues (TTL plus dead-letter back to the main queue) and a DLQ. [ADR 0007](0007-retry-and-dead-letter.md) has the details.
 
 ## Consequences
 

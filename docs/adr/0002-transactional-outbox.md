@@ -1,6 +1,6 @@
 # ADR 0002: Transactional outbox for publishing events
 
-- Status: Implemented for publishing. Idempotent consumers follow in a later phase.
+- Status: Implemented
 - Date: 2026-12-24
 
 ## Context
@@ -28,4 +28,5 @@ Consumers are idempotent. Each consumer records processed `eventId`s in a `proce
 - Adds latency (relay polling interval) and one more component to operate.
 - The row locks and one database connection are held while a batch waits for its confirms. Batches are limited to 50 events and a confirm to 5 seconds.
 - Old published rows are deleted every night after 7 days.
-- The Python worker follows the same rule for its own outputs: it deduplicates inputs by `eventId` and uses a deterministic result `eventId` derived from the request, so a re-run produces an identical, deduplicable event.
+- The Python worker has no database. It gives each result an `eventId` derived from the request's `eventId`, so a re-run produces a duplicate that the backend recognises. It also remembers recent requests in memory, which only saves OCR work and is lost on restart.
+- `processed_events` rows are kept for 30 days. A duplicate that arrives later is still stopped by the document's state, because decisions are final.

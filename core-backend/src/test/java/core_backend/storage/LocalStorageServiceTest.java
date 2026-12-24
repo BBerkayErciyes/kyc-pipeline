@@ -22,21 +22,24 @@ class LocalStorageServiceTest {
     }
 
     @Test
-    void storesUnderUuidNameAndDeletes() throws Exception {
-        Path stored = Path.of(storage.store(new byte[]{1, 2}, "png"));
+    void storesUnderUuidKeyLoadsAndDeletes() {
+        String key = storage.store(new byte[]{1, 2}, "png");
 
-        assertThat(stored.getFileName().toString()).matches("[0-9a-f-]{36}\\.png");
-        assertThat(Files.readAllBytes(stored)).containsExactly(1, 2);
+        assertThat(key).matches("[0-9a-f-]{36}\\.png");
+        assertThat(storage.load(key)).containsExactly(1, 2);
 
-        storage.delete(stored.toString());
-        assertThat(stored).doesNotExist();
+        storage.delete(key);
+        assertThat(temp.resolve("root").resolve(key)).doesNotExist();
     }
 
     @Test
-    void refusesToDeleteOutsideRoot() throws Exception {
+    void refusesKeysOutsideRoot() throws Exception {
         Path outside = Files.createFile(temp.resolve("outside.txt"));
 
-        assertThatThrownBy(() -> storage.delete(outside.toString())).isInstanceOf(StorageException.class);
+        for (String key : new String[]{outside.toString(), "../outside.txt", "a/../../outside.txt", ""}) {
+            assertThatThrownBy(() -> storage.delete(key)).isInstanceOf(StorageException.class);
+            assertThatThrownBy(() -> storage.load(key)).isInstanceOf(StorageException.class);
+        }
         assertThat(outside).exists();
     }
 }

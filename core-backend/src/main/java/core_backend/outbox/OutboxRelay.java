@@ -1,10 +1,12 @@
 package core_backend.outbox;
 
+import core_backend.messaging.UnroutableMessageException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.AmqpException;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -27,6 +29,7 @@ public class OutboxRelay {
     private final OutboxEventRepository events;
     private final OutboxPublisher publisher;
     private final TransactionTemplate transaction;
+    private final ApplicationEventPublisher applicationEvents;
 
     @Value("${app.outbox.retention}")
     private Duration retention;
@@ -39,7 +42,7 @@ public class OutboxRelay {
         }
     }
 
-    @Scheduled(cron = "${app.outbox.cleanup-cron}")
+    @Scheduled(cron = "${app.cleanup-cron}")
     public void deleteOldEvents() {
         Integer deleted = transaction.execute(status -> events.deleteSentBefore(LocalDateTime.now().minus(retention)));
         log.info("Deleted {} sent outbox events", deleted);
@@ -53,7 +56,8 @@ public class OutboxRelay {
             try {
                 publisher.publish(event);
                 event.markSent();
-            } catch (UnroutableEventException e) {
+                applicationEvents.publishEvent(new OutboxEventSent(event.getType(), event.getAggregateId()));
+            } catch (UnroutableMessageException e) {
                 log.warn("Event {} not published: {}", event.getId(), e.getMessage());
                 event.markFailed();
                 allSent = false;

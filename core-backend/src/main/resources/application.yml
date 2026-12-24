@@ -40,7 +40,32 @@ app:
   outbox:
     poll-interval: 1s
     retention: 7d
-    cleanup-cron: "0 0 3 * * *"
+  messaging:
+    retry-delays: 5s, 30s, 2m, 10m
+    processed-events-retention: 30d
+  decision:
+    min-confidence: 0.80
+  review:
+    # Must be longer than all retry delays together.
+    stuck-timeout: 30m
+    stuck-check-interval: 1m
+  cleanup-cron: "0 0 3 * * *"
+
+logging:
+  pattern:
+    correlation: "[%X{correlationId:-}] "
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, metrics
+  endpoint:
+    health:
+      group:
+        # Uploads work without the broker, so only the database decides readiness.
+        readiness:
+          include: readinessState, db
 
 resilience4j:
   circuitbreaker:
@@ -52,4 +77,4 @@ resilience4j:
         waitDurationInOpenState: 10s
         permittedNumberOfCallsInHalfOpenState: 2
         ignoreExceptions:
-          - core_backend.outbox.UnroutableEventException
+          - core_backend.messaging.UnroutableMessageException
