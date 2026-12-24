@@ -6,8 +6,9 @@ This document describes the system as it is. The reasons behind it are in the [A
 
 ```mermaid
 flowchart LR
-    C([Client]) -->|HTTP + JWT| API
-    A([Reviewer]) -->|HTTP + JWT| API
+    C([Applicant]) --> WEB[web, React behind nginx]
+    A([Reviewer]) --> WEB
+    WEB -->|HTTP + JWT| API
     subgraph B[core-backend, Spring Boot]
         API[REST API]
         R[Outbox relay]
@@ -25,6 +26,8 @@ flowchart LR
     H --> DB
     S --> DB
 ```
+
+The web application is described in [ADR 0012](adr/0012-web-dashboard.md), and the containers in [ADR 0013](adr/0013-container-setup.md).
 
 | Backend package | Responsibility |
 | --- | --- |
@@ -102,6 +105,7 @@ Details: [ADR 0002](adr/0002-transactional-outbox.md) (outbox and idempotency), 
 ### Observability
 
 - Log lines for upload, OCR and result handling carry the same `correlationId` in both services.
+- Every container has a health check (`docker compose ps`).
 - `GET /actuator/health` is public. `GET /actuator/metrics` needs an admin token.
 - Metrics: `kyc.outbox.unsent`, `kyc.documents.open` (by status) and `kyc.document.processing` (time from upload to decision, by outcome).
 - Queue and dead-letter depth are visible in the RabbitMQ management UI.
@@ -123,4 +127,4 @@ One local run on a developer laptop, with the worker stopped: 500 uploads of a 2
 | 7 | Orphaned files | If the backend stops between storing the file and committing, the file stays on disk without a row. |
 | 8 | Health | The overall health turns `DOWN` while RabbitMQ is unavailable, although uploads work. Use `/actuator/health/readiness` for routing. |
 
-Not planned here: face match, a dashboard, and the module split of [ADR 0003](adr/0003-modular-monolith.md).
+Not planned here: face match and the module split of [ADR 0003](adr/0003-modular-monolith.md).
