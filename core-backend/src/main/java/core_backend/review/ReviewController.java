@@ -32,6 +32,11 @@ public class ReviewController {
         return reviewService.openReviews();
     }
 
+    @GetMapping("/{documentId}")
+    public ReviewItem openReview(@PathVariable UUID documentId) {
+        return reviewService.openReview(documentId);
+    }
+
     @GetMapping("/{documentId}/image")
     public ResponseEntity<byte[]> image(@PathVariable UUID documentId) {
         byte[] content = reviewService.image(documentId);

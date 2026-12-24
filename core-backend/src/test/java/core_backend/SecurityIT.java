@@ -2,6 +2,7 @@ package core_backend;
 
 import core_backend.support.IntegrationTest;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.util.Map;
 import java.util.UUID;
@@ -29,7 +30,17 @@ class SecurityIT extends IntegrationTest {
 
     @Test
     void invalidTokenIsTreatedAsAnonymous() {
-        assertThat(api.get("not-a-token", "/kyc/my-documents", String.class).getStatusCode().value()).isEqualTo(403);
+        assertThat(api.get("not-a-token", "/kyc/my-documents", String.class).getStatusCode().value()).isEqualTo(401);
+        assertThat(api.get(null, "/auth/me", String.class).getStatusCode().value()).isEqualTo(401);
+    }
+
+    @Test
+    void meReturnsTheSignedInUserWithoutSecrets() {
+        String email = UUID.randomUUID() + "@example.com";
+
+        String body = api.get(api.registerUser(email), "/auth/me", String.class).getBody();
+
+        assertThat(JsonMapper.shared().readValue(body, Map.class)).isEqualTo(Map.of("email", email, "role", "USER"));
     }
 
     @Test

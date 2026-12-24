@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -44,7 +44,7 @@ public class OutboxRelay {
 
     @Scheduled(cron = "${app.cleanup-cron}")
     public void deleteOldEvents() {
-        Integer deleted = transaction.execute(status -> events.deleteSentBefore(LocalDateTime.now().minus(retention)));
+        Integer deleted = transaction.execute(status -> events.deleteSentBefore(Instant.now().minus(retention)));
         log.info("Deleted {} sent outbox events", deleted);
     }
 

@@ -12,7 +12,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 @Slf4j
 @RestControllerAdvice
@@ -69,7 +69,7 @@ public class GlobalExceptionHandler {
         ErrorResponse body = ErrorResponse.builder()
                 .message(message)
                 .status(status.value())
-                .timestamp(LocalDateTime.now())
+                .timestamp(Instant.now())
                 .build();
         return new ResponseEntity<>(body, status);
     }

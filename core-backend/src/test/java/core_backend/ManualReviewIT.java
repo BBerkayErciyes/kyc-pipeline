@@ -13,7 +13,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-import java.time.LocalDateTime;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
@@ -45,6 +46,7 @@ class ManualReviewIT extends IntegrationTest {
         UUID id = documentInReview(token);
 
         assertThat(api.get(adminToken, "/reviews", String.class).getBody()).contains(id.toString(), "LOW_CONFIDENCE");
+        assertThat(api.get(adminToken, "/reviews/" + id, String.class).getBody()).contains("LOW_CONFIDENCE", "0.2");
         assertThat(api.get(adminToken, "/reviews/" + id + "/image", byte[].class).getBody()).isEqualTo(TestImages.png());
         assertThat(resolve(adminToken, id, "VERIFIED", "Readable to a person")).isEqualTo(204);
 
@@ -55,6 +57,7 @@ class ManualReviewIT extends IntegrationTest {
 
         // A decision is final.
         assertThat(resolve(adminToken, id, "REJECTED", "Changed my mind")).isEqualTo(409);
+        assertThat(api.get(adminToken, "/reviews/" + id, String.class).getStatusCode().value()).isEqualTo(409);
         assertThat(api.get(adminToken, "/reviews/" + id + "/image", String.class).getStatusCode().value()).isEqualTo(409);
     }
 
@@ -89,7 +92,7 @@ class ManualReviewIT extends IntegrationTest {
         UUID stuck = uploadAndAwaitProcessing();
         UUID fresh = uploadAndAwaitProcessing();
         jdbc.sql("UPDATE kyc_documents SET updated_at = ? WHERE id = ?")
-                .params(LocalDateTime.now().minusMinutes(31), stuck).update();
+                .params(Timestamp.from(Instant.now().minusSeconds(31 * 60)), stuck).update();
 
         reviewService.escalateStuckDocuments();
 

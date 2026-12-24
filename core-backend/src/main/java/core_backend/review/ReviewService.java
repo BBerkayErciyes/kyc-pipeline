@@ -15,7 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -36,10 +36,12 @@ public class ReviewService {
                 .toList();
     }
 
+    public ReviewItem openReview(UUID documentId) {
+        return ReviewItem.of(findOpenReview(documentId));
+    }
+
     public byte[] image(UUID documentId) {
-        KycDocument document = documents.findById(documentId).orElseThrow(ReviewService::notFound);
-        requireOpenReview(document);
-        return storageService.load(document.getStorageKey());
+        return storageService.load(findOpenReview(documentId).getStorageKey());
     }
 
     @Transactional
@@ -53,7 +55,7 @@ public class ReviewService {
         document.moveTo(request.outcome().toStatus(),
                 request.outcome() == ReviewOutcome.REJECTED ? document.getRejectionReason() : null);
         document.setReviewedBy(reviewer.getId());
-        document.setReviewedAt(LocalDateTime.now());
+        document.setReviewedAt(Instant.now());
         document.setReviewNote(request.note());
         log.info("Document {} resolved as {} by reviewer {}", documentId, request.outcome(), reviewer.getId());
     }
@@ -62,11 +64,17 @@ public class ReviewService {
     @Scheduled(fixedDelayString = "${app.review.stuck-check-interval}")
     @Transactional
     public void escalateStuckDocuments() {
-        LocalDateTime now = LocalDateTime.now();
+        Instant now = Instant.now();
         int escalated = documents.escalateStuck(now.minus(stuckTimeout), "PROCESSING_TIMEOUT", now);
         if (escalated > 0) {
             log.warn("Moved {} stuck documents to manual review", escalated);
         }
+    }
+
+    private KycDocument findOpenReview(UUID documentId) {
+        KycDocument document = documents.findById(documentId).orElseThrow(ReviewService::notFound);
+        requireOpenReview(document);
+        return document;
     }
 
     private static void requireOpenReview(KycDocument document) {

@@ -9,7 +9,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -33,12 +33,12 @@ public interface KycDocumentRepository extends JpaRepository<KycDocument, UUID> 
             update KycDocument d set d.status = PROCESSING, d.updatedAt = :now
             where d.id = :id and d.status = PENDING
             """)
-    int markProcessing(UUID id, LocalDateTime now);
+    int markProcessing(UUID id, Instant now);
 
     @Modifying
     @Query("""
             update KycDocument d set d.status = MANUAL_REVIEW, d.rejectionReason = :reason, d.updatedAt = :now
             where d.status in (PENDING, PROCESSING) and coalesce(d.updatedAt, d.createdAt) < :cutoff
             """)
-    int escalateStuck(LocalDateTime cutoff, String reason, LocalDateTime now);
+    int escalateStuck(Instant cutoff, String reason, Instant now);
 }

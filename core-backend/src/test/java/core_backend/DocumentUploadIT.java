@@ -36,6 +36,10 @@ class DocumentUploadIT extends IntegrationTest {
         assertThat(storageKey).matches("[0-9a-f-]{36}\\.png");
         assertThat(Files.readAllBytes(STORAGE_ROOT.resolve(storageKey))).isEqualTo(image);
         awaitStatus(id, DocumentStatus.PROCESSING);
+
+        // Timestamps carry a zone, so browsers in any zone show the right time.
+        assertThat(api.get(token, "/kyc/my-documents", String.class).getBody())
+                .containsPattern("\"createdAt\":\"[0-9T:.-]+Z\"");
     }
 
     @Test

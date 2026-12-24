@@ -24,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Duration;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
@@ -43,7 +43,7 @@ public class DocumentEventHandler {
     @EventListener
     public void onEventSent(OutboxEventSent event) {
         if (event.type().equals(DocumentOcrRequested.class.getSimpleName())) {
-            documents.markProcessing(event.aggregateId(), LocalDateTime.now());
+            documents.markProcessing(event.aggregateId(), Instant.now());
         }
     }
 
@@ -79,7 +79,7 @@ public class DocumentEventHandler {
         }
         document.moveTo(decision.outcome(), decision.reason());
         metrics.timer("kyc.document.processing", "outcome", decision.outcome().name())
-                .record(Duration.between(document.getCreatedAt(), LocalDateTime.now()));
+                .record(Duration.between(document.getCreatedAt(), Instant.now()));
         log.info("Document {} is now {} ({})", document.getId(), decision.outcome(), decision.reason());
         return true;
     }

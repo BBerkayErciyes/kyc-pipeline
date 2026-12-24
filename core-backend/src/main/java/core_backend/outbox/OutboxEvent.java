@@ -12,7 +12,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.springframework.data.domain.Persistable;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 /** An event waiting to be published, written in the same transaction as the change it announces. */
@@ -36,9 +36,9 @@ public class OutboxEvent implements Persistable<UUID> {
     private String payload;
 
     @Column(nullable = false, updatable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
-    private LocalDateTime sentAt;
+    private Instant sentAt;
 
     @Column(nullable = false)
     private int attempts;
@@ -52,13 +52,13 @@ public class OutboxEvent implements Persistable<UUID> {
         this.aggregateId = aggregateId;
         this.type = type;
         this.payload = payload;
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = Instant.now();
         this.isNew = true;
     }
 
     void markSent() {
         attempts++;
-        sentAt = LocalDateTime.now();
+        sentAt = Instant.now();
     }
 
     void markFailed() {

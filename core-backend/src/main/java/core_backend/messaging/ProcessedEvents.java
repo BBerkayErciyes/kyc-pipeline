@@ -8,8 +8,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.Timestamp;
 import java.time.Duration;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.UUID;
 
 /** Remembers handled events, so that a redelivered event has no second effect. */
@@ -31,10 +32,10 @@ public class ProcessedEvents {
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean markProcessed(UUID eventId) {
         return jdbc.sql("""
-                        INSERT INTO processed_events (event_id, processed_at) VALUES (:id, :now)
+                        INSERT INTO processed_events (event_id, processed_at) VALUES (:id, now())
                         ON CONFLICT DO NOTHING
                         """)
-                .param("id", eventId).param("now", LocalDateTime.now())
+                .param("id", eventId)
                 .update() == 1;
     }
 
@@ -42,7 +43,7 @@ public class ProcessedEvents {
     @Transactional
     public void deleteOld() {
         jdbc.sql("DELETE FROM processed_events WHERE processed_at < :cutoff")
-                .param("cutoff", LocalDateTime.now().minus(retention))
+                .param("cutoff", Timestamp.from(Instant.now().minus(retention)))
                 .update();
     }
 }

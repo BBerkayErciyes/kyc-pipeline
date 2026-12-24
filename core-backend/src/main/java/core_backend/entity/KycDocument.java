@@ -5,7 +5,7 @@ import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
@@ -46,15 +46,15 @@ public class KycDocument {
     private UUID reviewedBy;
 
     @JsonIgnore
-    private LocalDateTime reviewedAt;
+    private Instant reviewedAt;
 
     @JsonIgnore
     private String reviewNote;
 
     @Column(nullable = false, updatable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
-    private LocalDateTime updatedAt;
+    private Instant updatedAt;
 
     /** Changes the status, or throws if the state machine does not allow it. */
     public void moveTo(DocumentStatus next, String reason) {
@@ -67,7 +67,7 @@ public class KycDocument {
 
     @PrePersist
     protected void onCreate() {
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = Instant.now();
         if (this.status == null) {
             this.status = DocumentStatus.PENDING;
         }
@@ -75,6 +75,6 @@ public class KycDocument {
 
     @PreUpdate
     protected void onUpdate() {
-        this.updatedAt = LocalDateTime.now();
+        this.updatedAt = Instant.now();
     }
 }
