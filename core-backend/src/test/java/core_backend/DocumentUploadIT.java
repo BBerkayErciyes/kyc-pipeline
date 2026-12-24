@@ -3,22 +3,11 @@ package core_backend;
 import core_backend.config.RabbitMQConfig;
 import core_backend.entity.DocumentStatus;
 import core_backend.entity.KycDocument;
-import core_backend.repository.KycDocumentRepository;
-import core_backend.support.ApiClient;
-import core_backend.support.PostgresTest;
+import core_backend.support.IntegrationTest;
 import core_backend.support.TestImages;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Message;
-import org.springframework.amqp.rabbit.core.RabbitAdmin;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.ResponseEntity;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.rabbitmq.RabbitMQContainer;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -29,40 +18,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class DocumentUploadIT extends PostgresTest {
-
-    private static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:4-management-alpine");
-
-    static {
-        RABBIT.start();
-    }
-
-    @DynamicPropertySource
-    static void rabbitProperties(DynamicPropertyRegistry registry) {
-        registry.add("RABBITMQ_URL", () -> "amqp://%s:%s@%s:%d".formatted(RABBIT.getAdminUsername(),
-                RABBIT.getAdminPassword(), RABBIT.getHost(), RABBIT.getAmqpPort()));
-    }
-
-    @LocalServerPort
-    int port;
-    @Autowired
-    KycDocumentRepository documents;
-    @Autowired
-    RabbitTemplate rabbit;
-    @Autowired
-    RabbitAdmin rabbitAdmin;
-
-    private ApiClient api;
-    private String token;
-
-    @BeforeEach
-    void setUp() {
-        api = new ApiClient(port);
-        token = api.registerUser();
-        documents.deleteAll();
-        rabbitAdmin.purgeQueue(RabbitMQConfig.REQUEST_QUEUE);
-    }
+class DocumentUploadIT extends IntegrationTest {
 
     @Test
     void storesAndQueuesValidImage() throws Exception {
@@ -91,23 +47,23 @@ class DocumentUploadIT extends PostgresTest {
 
     @Test
     void rejectsInvalidTypeEvenWithImageExtension() {
-        ResponseEntity<Map<String, Object>> response =
-                api.upload(token, "id.png", "not an image".getBytes(StandardCharsets.UTF_8));
-
-        assertThat(response.getStatusCode().value()).isEqualTo(415);
-        assertNothingSavedOrQueued();
+        assertRejected(415, "not an image".getBytes(StandardCharsets.UTF_8));
     }
 
     @Test
     void rejectsTooLargeFile() {
-        ResponseEntity<Map<String, Object>> response = api.upload(token, "id.png", new byte[10 * 1024 * 1024 + 1]);
-
-        assertThat(response.getStatusCode().value()).isEqualTo(413);
-        assertNothingSavedOrQueued();
+        assertRejected(413, new byte[10 * 1024 * 1024 + 1]);
     }
 
-    private void assertNothingSavedOrQueued() {
-        assertThat(documents.count()).isZero();
-        assertThat(rabbit.receive(RabbitMQConfig.REQUEST_QUEUE)).isNull();
+    private void assertRejected(int status, byte[] content) {
+        long rows = documents.count();
+        long events = outbox.count();
+        long files = storedFileCount();
+
+        assertThat(api.upload(token, "id.png", content).getStatusCode().value()).isEqualTo(status);
+
+        assertThat(documents.count()).isEqualTo(rows);
+        assertThat(outbox.count()).isEqualTo(events);
+        assertThat(storedFileCount()).isEqualTo(files);
     }
 }

@@ -39,12 +39,6 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.CONTENT_TOO_LARGE, "File is too large");
     }
 
-    @ExceptionHandler(BrokerUnavailableException.class)
-    public ResponseEntity<ErrorResponse> handleBrokerUnavailable(BrokerUnavailableException ex) {
-        log.warn("Upload rejected, broker unavailable: {}", ex.getCause().toString());
-        return error(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
-    }
-
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGeneralException(Exception ex) {
         log.error("Unhandled exception", ex);
