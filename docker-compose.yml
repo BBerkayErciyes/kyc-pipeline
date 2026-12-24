@@ -1,4 +1,6 @@
-# Local infrastructure only. Copy .env.example to .env first.
+# The whole system for local use. Copy .env.example to .env first, then:
+#   docker compose up -d --build
+# scripts/run-local.ps1 uses only postgres and rabbitmq from this file.
 name: kyc-system
 
 services:
@@ -36,6 +38,51 @@ services:
       timeout: 10s
       retries: 12
 
+  backend:
+    build: core-backend
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-kyc_db}
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD}
+      # Separate settings instead of RABBITMQ_URL, so a password may contain any character.
+      SPRING_RABBITMQ_ADDRESSES: rabbitmq:5672
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      # Optional. If empty, the container creates a key and keeps it in the backend-secrets volume.
+      JWT_SECRET: ${JWT_SECRET:-}
+    volumes:
+      - uploads:/data/uploads
+      - backend-secrets:/data/secrets
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  worker:
+    build: ai-service
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    volumes:
+      - uploads:/data/uploads:ro
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  web:
+    build: web
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+
 volumes:
   postgres-data:
   rabbitmq-data:
+  uploads:
+  backend-secrets:

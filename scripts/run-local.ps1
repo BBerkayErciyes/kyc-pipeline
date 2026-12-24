@@ -94,7 +94,9 @@ try {
         # WSL shuts down, and the containers with it, when no session is open.
         Save-Process (Start-Process wsl.exe -ArgumentList '--', 'sleep', 'infinity' -WindowStyle Hidden -PassThru)
     }
-    Invoke-Compose up -d --wait
+    # The containers of the full Docker setup would compete for the same database and queues.
+    Invoke-Compose stop web worker backend
+    Invoke-Compose up -d --wait postgres rabbitmq
 
     Write-Host 'Building the backend...'
     Push-Location $Backend
