@@ -6,7 +6,7 @@ Processes identity-document uploads asynchronously and does not lose work when a
 
 > Use synthetic data only. Images and extracted data are stored unencrypted, and the checks do not prove that a document is genuine.
 
-[![CI](https://github.com/BBerkayErciyes/kyc-system-workspace/actions/workflows/ci.yml/badge.svg)](https://github.com/BBerkayErciyes/kyc-system-workspace/actions/workflows/ci.yml)
+[![CI](https://github.com/BBerkayErciyes/kyc-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/BBerkayErciyes/kyc-pipeline/actions/workflows/ci.yml)
 
 ## How it works
 
@@ -42,8 +42,8 @@ sequenceDiagram
 You only need Docker with Compose.
 
 ```bash
-git clone https://github.com/BBerkayErciyes/kyc-system-workspace.git
-cd kyc-system-workspace
+git clone https://github.com/BBerkayErciyes/kyc-pipeline.git
+cd kyc-pipeline
 cp .env.example .env    # then choose the two passwords in .env
 docker compose up -d --build --wait
 ```
