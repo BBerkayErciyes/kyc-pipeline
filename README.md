@@ -56,6 +56,24 @@ Copy the three templates and fill in your own values. The copies are ignored by 
 | `core-backend/env.properties.example` | `core-backend/env.properties` | backend |
 | `ai-service/.env.example` | `ai-service/.env` | worker |
 
+### Quick start on Windows
+
+After step 2, one command starts everything and waits until it is ready:
+
+```powershell
+.\scripts\run-local.ps1
+```
+
+It starts the containers, builds the backend, installs the worker's requirements into `ai-service/venv`, and runs both services in the background. It uses Docker from Windows if it is installed, otherwise Docker inside the default WSL distribution. It needs Java and Python on the `PATH`. If PowerShell blocks the script, run `powershell -ExecutionPolicy Bypass -File .\scripts\run-local.ps1`.
+
+Logs are in `.run/`. To stop everything and keep the data:
+
+```powershell
+.\scripts\run-local.ps1 -Stop
+```
+
+Steps 3 to 5 do the same by hand.
+
 ### 3. Start PostgreSQL and RabbitMQ
 
 ```bash

@@ -42,4 +42,5 @@ Thumbs.db
 /data/
 /storage/
 uploads/
+.run/
 *.log
