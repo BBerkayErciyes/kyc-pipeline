@@ -47,7 +47,9 @@ public class KycDocument {
     @PrePersist
     protected void onCreate() {
         this.createdAt = LocalDateTime.now();
-        this.status = DocumentStatus.PENDING;
+        if (this.status == null) {
+            this.status = DocumentStatus.PENDING;
+        }
     }
 
     @PreUpdate
