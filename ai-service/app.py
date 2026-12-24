@@ -6,7 +6,7 @@ import pika
 from dotenv import load_dotenv
 from pika.exceptions import AMQPError
 
-from worker import topology
+from worker import liveness, topology
 from worker.config import Config
 from worker.handler import OcrRequestHandler
 from worker.ocr import easyocr_reader
@@ -28,6 +28,7 @@ def consume(config: Config, handler: OcrRequestHandler) -> None:
         topology.declare(channel, config.retry_delays_ms)
         channel.basic_qos(prefetch_count=1)
         channel.basic_consume(topology.REQUEST_QUEUE, handler)
+        liveness.keep_beating(connection)
         log.info("Waiting for OCR requests")
         channel.start_consuming()
 

@@ -1,6 +1,16 @@
+import pika
 import pytest
 
 from worker.config import Config
+
+
+def test_builds_url_from_parts(monkeypatch):
+    monkeypatch.delenv("RABBITMQ_URL", raising=False)
+    for part, value in (("HOST", "rabbitmq"), ("USER", "kyc"), ("PASSWORD", "p@ss/w:rd")):
+        monkeypatch.setenv("RABBITMQ_" + part, value)
+    params = pika.URLParameters(Config.from_env().rabbitmq_url)
+    assert (params.host, params.port, params.virtual_host) == ("rabbitmq", 5672, "/")
+    assert (params.credentials.username, params.credentials.password) == ("kyc", "p@ss/w:rd")
 
 
 def test_missing_url_stops_the_worker(monkeypatch):
