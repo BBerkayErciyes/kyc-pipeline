@@ -5,6 +5,7 @@ import core_backend.dto.LoginRequest;
 import core_backend.dto.RegisterRequest;
 import core_backend.entity.Role;
 import core_backend.entity.User;
+import core_backend.exception.ConflictException;
 import core_backend.repository.UserRepository;
 import core_backend.security.JwtService;
 import lombok.RequiredArgsConstructor;
@@ -24,7 +25,7 @@ public class AuthService {
 
     public AuthResponse register(RegisterRequest request) {
         if (userRepository.existsByEmail(request.getEmail())) {
-            throw new IllegalArgumentException("Email is already in use");
+            throw new ConflictException("Email is already in use");
         }
 
         var user = User.builder()
